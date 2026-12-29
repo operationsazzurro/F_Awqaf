@@ -1,0 +1,34 @@
+# Fujairah AWQAF Project
+
+Mosque list, map and monthly cleaning schedule for Fujairah. Plain JavaScript, no build step. Data is in Supabase; the site is a static site on Render.
+
+| | Guest | Site supervisor | Manager | Admin |
+|---|---|---|---|---|
+| Mosque list, map, directions | yes | yes | yes | yes |
+| See the schedule and its status | no | own zones | all zones | all zones |
+| Mark cleaning done or not done | no | own zones | no | yes |
+| Upload the schedule, manage accounts | no | no | no | yes |
+
+These rules are enforced by the database (`supabase/1-setup.sql`), not only by the page. The Supabase address and publishable key in `app.js` are public by design. Never add a secret key to this repository.
+
+## Set up
+1. **Supabase**, SQL Editor: run `supabase/1-setup.sql`. It adds `fuj_profiles`, `fuj_schedule` and functions starting `fuj_`, and reuses the `mosques` table. It does not touch `uaq_` tables. The admin of the earlier inspection app becomes the first admin.
+2. **Render**: the existing static site serves this repository's `main` branch. Build command: empty. Publish directory: `.`
+
+## Accounts
+1. Supabase > Authentication > Users > Add user > Create new user. Enter an email and password and tick **Auto Confirm User**. For someone without an email, use a name such as `zone1@fujairah.invalid`; they then sign in as `zone1`.
+2. In the app: Admin > Add account. Enter the same email, choose the role and, for a supervisor, the zones.
+
+Passwords are changed in Supabase. "Remove access" in the app removes the role, not the Supabase sign-in.
+
+## Schedule
+Admin > Upload schedule takes an `.xlsx` file with a **Mosque No.** heading and one of:
+- a **Date** column (one row per cleaning), or several date columns such as "1st cleaning date", "2nd cleaning date"
+- one column per day (1 to 31), with any mark on the days cleaning is due
+
+Optional columns: **Zone** (needed for mosque 310, which is listed twice) and **Cleaning type**. The app shows what it read before saving. Uploading a month again replaces it, but cleanings already marked done or not done are kept.
+
+A cleaning can be marked from its date onwards (Dubai time). Past cleanings with no answer show as **Not updated**.
+
+## Do not
+Do not re-run the old `01_setup.sql`: it empties `mosques`, and with it the schedule.
