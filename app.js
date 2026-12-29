@@ -23,7 +23,7 @@ function must({ data, error }) {
 let toastTimer;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 3500); }
 const isAdmin = () => S.user?.role === 'admin';
-const canMark = () => isAdmin() || S.user?.role === 'supervisor';
+const canMark = () => Boolean(S.user); // managers and admins in every zone, supervisors in their own
 const ROLES = { supervisor: 'Site supervisor', manager: 'Manager', admin: 'Admin' };
 
 /* ---------- helpers ---------- */

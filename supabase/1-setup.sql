@@ -59,13 +59,13 @@ drop policy if exists fuj_mosques_read on public.mosques;
 create policy fuj_mosques_read on public.mosques for select to anon, authenticated using (true);
 grant select on public.mosques to anon, authenticated;
 
--- ---------- supervisor: done / not done / undo ----------
+-- ---------- done / not done / undo: admins and managers in every zone, supervisors in their own ----------
 create or replace function public.fuj_set_status(p_id bigint, p_status text, p_note text default null)
 returns public.fuj_schedule language plpgsql security definer set search_path = '' as $$
 declare me public.fuj_profiles; r public.fuj_schedule; z text;
 begin
   select * into me from public.fuj_profiles where id = auth.uid();
-  if me.role is null or me.role not in ('admin','supervisor') then raise exception 'Your account can only view the schedule.'; end if;
+  if me.role is null or me.role not in ('admin','manager','supervisor') then raise exception 'Your account cannot update the schedule.'; end if;
   if p_status is not null and p_status not in ('done','not_done') then raise exception 'Choose done or not done.'; end if;
   select * into r from public.fuj_schedule where id = p_id for update;
   if r.id is null then raise exception 'That schedule entry no longer exists. Reload the page.'; end if;

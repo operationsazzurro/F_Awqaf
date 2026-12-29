@@ -6,7 +6,7 @@ Mosque list, map and monthly cleaning schedule for Fujairah. Plain JavaScript, n
 |---|---|---|---|---|
 | Mosque list, map, directions | yes | yes | yes | yes |
 | See the schedule and its status | no | own zones | all zones | all zones |
-| Mark cleaning done or not done | no | own zones | no | yes |
+| Mark cleaning done or not done | no | own zones | all zones | yes |
 | Upload the schedule, manage accounts | no | no | no | yes |
 
 These rules are enforced by the database (`supabase/1-setup.sql`), not only by the page. The Supabase address and publishable key in `app.js` are public by design. Never add a secret key to this repository.
