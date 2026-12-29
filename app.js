@@ -133,7 +133,7 @@ async function start() {
   if (!S.user && !store.get('guest')) return gate();
   app.innerHTML = '<p class="empty">Loading mosques…</p>';
   try {
-    S.mosques = (await readAll(() => sb.from('mosques').select('id,mosque_number,name,zone,location,capacity,avg_worshipers,latitude,longitude,cleaning_freq,manpower', { count: 'exact' }).order('id')))
+    S.mosques = (await readAll(() => sb.from('mosques').select('*', { count: 'exact' }).order('id')))
       .map((m) => ({ ...m, name: m.name.trim(), _s: norm([m.mosque_number, m.name, m.location, m.zone].join(' ')) }));
     S.byId = new Map(S.mosques.map((m) => [m.id, m]));
     S.zones = [...new Set(S.mosques.map((m) => m.zone).filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
@@ -208,13 +208,14 @@ function tab(t) {
 }
 function visible() {
   const words = norm(S.q).split(' ').filter(Boolean), q = S.q.trim();
-  const out = S.mosques.filter((m) => (!S.zone || m.zone === S.zone) && (!S.entries || !S.status || (mine(m) && STATUS[S.status][1](jobsOf(m)))) && words.every((w) => m._s.includes(w)));
+  const out = S.mosques.filter((m) => (!S.zone || m.zone === S.zone) && (!S.entries || !S.status || (mine(m) && !m.closed && STATUS[S.status][1](jobsOf(m)))) && words.every((w) => m._s.includes(w)));
   return out.sort((a, b) => (b.mosque_number === q) - (a.mosque_number === q) || (S.me ? (placed(b) - placed(a)) || (placed(a) ? km(S.me, a) - km(S.me, b) : 0) : 0) || no(a) - no(b));
 }
-const fit = () => { if (S.route || !layer.getLayers().length) return; map.fitBounds(S.me ? L.latLngBounds([[S.me.latitude, S.me.longitude], ...visible().filter(placed).slice(0, 5).map((m) => [m.latitude, m.longitude])]) : layer.getBounds(), { padding: [36, 36], maxZoom: 15 }); };
+const fit = () => { if (S.route || !layer.getLayers().length) return; map.fitBounds(S.me ? L.latLngBounds([[S.me.latitude, S.me.longitude], ...visible().filter(placed).slice(0, 5).map((m) => [m.latitude, m.longitude])]) : layer.getBounds(), { padding: [36, 36], maxZoom: 15, animate: false }); };
 
 // One line per mosque on the home list: today's entry, otherwise the next one, plus anything that needs attention
 function follow(m) {
+  if (m.closed) return '<span class="fu none"><b>Closed</b></span>';
   if (!S.user || !S.entries || !S.month || !mine(m)) return '';
   const j = jobsOf(m); if (!j.length) return '<span class="fu none">No schedule</span>';
   const n = (s) => j.filter((e) => state(e) === s).length, t = today(), nxt = j.find((e) => e.work_date === t) || j.find((e) => e.work_date > t && !e.status);
@@ -222,10 +223,10 @@ function follow(m) {
   return `<span class="fu ${n('done') === j.length ? 'clear' : 'cyc'}">${n('done')} of ${j.length} done in ${dayText(`${S.month}-01`, { month: 'long' })}</span>${bad ? `<span class="fu pending">${bad}</span>` : ''}
     ${nxt ? `<span class="fu cyc">${nxt.work_date === t ? `Today: ${STATE[state(nxt)]}` : `Next: ${shortDay(nxt.work_date)}`}</span>` : ''}`;
 }
-const rowClass = (m) => { const j = S.user && S.entries ? jobsOf(m) : []; return !j.length ? '' : STATUS.not_done[1](j) || STATUS.late[1](j) ? 'review' : STATUS.done[1](j) ? 'ok' : ''; };
+const rowClass = (m) => { if (m.closed) return 'shut'; const j = S.user && S.entries ? jobsOf(m) : []; return !j.length ? '' : STATUS.not_done[1](j) || STATUS.late[1](j) ? 'review' : STATUS.done[1](j) ? 'ok' : ''; };
 function render(refit) {
-  const rows = visible(), list = $('.list'); if (!list) return;
-  list.innerHTML = `<div class="count"><span role="status">${rows.length} ${rows.length === 1 ? 'mosque' : 'mosques'}${S.me ? ', nearest first' : ''}</span></div>` + (rows.length ? `<ul class="rows">${rows.map((m) => `
+  const rows = visible(), list = $('.list'), shut = rows.filter((m) => m.closed).length; if (!list) return;
+  list.innerHTML = `<div class="count"><span role="status">${rows.length} ${rows.length === 1 ? 'mosque' : 'mosques'}${shut && shut < rows.length ? `, ${shut} closed` : ''}${S.me ? ', nearest first' : ''}</span></div>` + (rows.length ? `<ul class="rows">${rows.map((m) => `
     <li class="row ${rowClass(m)}">${plate(m)}
     <button class="open" data-id="${m.id}"><span class="en big">${esc(m.name)}</span><span class="meta">${[m.location, S.me && placed(m) && dist(km(S.me, m))].filter(Boolean).map(esc).join(' · ')}</span>${follow(m)}</button>
     ${placed(m) ? `<button class="btn go" data-go="${m.id}" aria-label="Directions to ${esc(m.name)}">Directions</button>` : '<span class="nopin">No location yet</span>'}</li>`).join('')}</ul>`
@@ -241,8 +242,8 @@ function render(refit) {
   const spots = new Map(); // mosques sharing one coordinate share one pin
   for (const m of rows.filter(placed)) spots.set(spot(m), [...(spots.get(spot(m)) || []), m]);
   for (const ms of spots.values()) {
-    const m = ms[0], nos = ms.map((x) => x.mosque_number).join(' · '), names = ms.map((x) => `${x.mosque_number} ${x.name}`).join(', '), w = 14 + nos.length * 8;
-    const pin = L.marker([m.latitude, m.longitude], { title: names, alt: names, riseOnHover: true, icon: L.divIcon({ className: 'pinbox', html: `<div class="pin ${zc(m.zone)}">${esc(nos)}</div>`, iconSize: [w, 24], iconAnchor: [w / 2, 31], popupAnchor: [0, -28] }) })
+    const m = ms.find((x) => !x.closed) || ms[0], nos = ms.map((x) => x.mosque_number).join(' · '), names = ms.map((x) => `${x.mosque_number} ${x.name}`).join(', '), w = 14 + nos.length * 8;
+    const pin = L.marker([m.latitude, m.longitude], { title: names, alt: names, riseOnHover: true, icon: L.divIcon({ className: 'pinbox', html: `<div class="pin ${m.closed ? 'zx' : zc(m.zone)}">${esc(nos)}</div>`, iconSize: [w, 24], iconAnchor: [w / 2, 31], popupAnchor: [0, -28] }) })
       .bindPopup(() => {
         const el = document.createElement('div');
         el.innerHTML = ms.map((x) => `<div class="item"><span class="en big">${esc(x.name)}</span><span class="meta">No. ${esc(x.mosque_number)} · ${esc(x.zone)}</span>${follow(x)}
@@ -290,7 +291,7 @@ async function routeFromHere() {
 function closeRoute() { S.route = null; drawRoute(); map.invalidateSize(); fit(); }
 function fitRoute() {
   const { m, from } = S.route;
-  if (from) map.fitBounds([[from.latitude, from.longitude], [m.latitude, m.longitude]], { padding: [50, 50], maxZoom: 16 }); else map.setView([m.latitude, m.longitude], 16);
+  if (from) map.fitBounds([[from.latitude, from.longitude], [m.latitude, m.longitude]], { padding: [50, 50], maxZoom: 16, animate: false }); else map.setView([m.latitude, m.longitude], 16, { animate: false });
 }
 function drawRoute() {
   const box = $('#route'), rt = S.route; if (!box) return;
@@ -403,7 +404,7 @@ dialog.addEventListener('click', (e) => { if (e.target === dialog && !$('form', 
 function details(id) {
   const m = S.byId.get(id); if (!m) return;
   const row = (k, v) => v === null || v === undefined || v === '' ? '' : `<dt>${k}</dt><dd>${esc(v)}</dd>`, jobs = jobsOf(m);
-  open(`<div class="dhead">${plate(m)}<div><h2>${esc(m.name)}</h2><p class="meta">${esc(m.location)}</p></div>${X}</div>
+  open(`<div class="dhead">${plate(m)}<div><h2>${esc(m.name)}</h2><p class="meta">${esc(m.location)}</p></div>${X}</div>${m.closed ? '<p class="closed-note">This mosque is closed.</p>' : ''}
     ${placed(m) ? `<div class="acts"><button class="btn go" data-go>Directions</button><a class="btn" href="${esc(pinUrl(m))}" target="_blank" rel="noopener">Open in Google Maps</a><button class="btn" data-share>Share location</button></div>` : '<p class="meta">No location has been added for this mosque yet.</p>'}
     <dl>${S.me && placed(m) ? row('Distance', `${dist(km(S.me, m))} in a straight line`) : ''}${row('Mosque capacity', m.capacity)}${row('Average worshippers', m.avg_worshipers)}${row('Cleanings a day', m.cleaning_freq)}${row('Manpower', m.manpower)}</dl>
     ${S.user && S.month ? `<div class="section"><h3>Cleaning schedule, ${monthName(S.month)}</h3>${jobs.length ? `<ul class="jobs plain">${jobs.map((e) => `<li><div><b>${dayText(e.work_date, { weekday: 'short', day: 'numeric', month: 'short' })}</b><span class="meta">${esc(e.task)}</span>${jobMeta(e)}</div>${statusCell(e)}</li>`).join('')}</ul>`
@@ -471,7 +472,7 @@ async function template() {
   const E = await loadExcel(), wb = new E.Workbook(), ws = wb.addWorksheet('Schedule', { views: [{ state: 'frozen', ySplit: 1 }] });
   ws.columns = [['Mosque No.', 12], ['Mosque', 48], ['Zone', 10], ['Date', 14], ['Cleaning type', 24]].map(([header, width]) => ({ header, width }));
   ws.getRow(1).font = { bold: true }; ws.getColumn(4).numFmt = 'dd/mm/yyyy';
-  for (const z of S.zones) for (const m of S.mosques.filter((x) => x.zone === z).sort((a, b) => no(a) - no(b))) ws.addRow([Number(m.mosque_number) || m.mosque_number, m.name, m.zone, null, null]);
+  for (const z of S.zones) for (const m of S.mosques.filter((x) => x.zone === z && !x.closed).sort((a, b) => no(a) - no(b))) ws.addRow([Number(m.mosque_number) || m.mosque_number, m.name, m.zone, null, null]);
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([await wb.xlsx.writeBuffer()])); a.download = 'Fujairah_Schedule_Template.xlsx'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 function uploadPanel() {
@@ -493,8 +494,8 @@ function uploadPanel() {
       const r = readSchedule((await Promise.all([...form.file.files].map(readFile))).flat(), month, S.mosques);
       if (!r.understood) throw new Error('No schedule was found in this file. It needs a "Mosque No." heading, and a "Date" heading or day numbers in the heading row.');
       const probs = r.problems.length ? `<p><b>${r.problems.length} could not be read</b> and will be left out:</p><ul class="probs">${r.problems.slice(0, 100).map((p) => `<li>${esc(p)}</li>`).join('')}</ul>` : '';
-      const has = new Set(r.rows.map((x) => x.mosque_id)), left = S.mosques.filter((m) => r.zones.includes(m.zone) && !has.has(m.id));
-      const more = [...r.notes, ...left.map((m) => `mosque ${m.mosque_number} (${m.name}, ${m.zone}) has no cleaning in this schedule`)];
+      const has = new Set(r.rows.map((x) => x.mosque_id)), left = S.mosques.filter((m) => r.zones.includes(m.zone) && !m.closed && !has.has(m.id));
+      const more = [...r.notes, ...S.mosques.filter((m) => m.closed && has.has(m.id)).map((m) => `mosque ${m.mosque_number} (${m.name}, ${m.zone}) is closed, but has a cleaning in this schedule`), ...left.map((m) => `mosque ${m.mosque_number} (${m.name}, ${m.zone}) has no cleaning in this schedule`)];
       prev.innerHTML = `<p><b>${r.rows.length} cleanings</b> found for ${new Set(r.rows.map((x) => x.mosque_id)).size} mosques in ${r.zones.join(', ')}, ${monthName(month)}.</p>${probs}${more.length ? `<p><b>Please check:</b></p><ul class="probs">${more.slice(0, 100).map((p) => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}
         ${r.rows.length ? `<p class="meta">This replaces the ${monthName(month)} schedule for ${r.zones.join(', ')}. Cleanings already marked done or not done are kept.</p>` : ''}`;
       if (r.rows.length) { ready = r; btn.textContent = 'Upload this schedule'; }
