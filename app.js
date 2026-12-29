@@ -34,7 +34,7 @@ const directions = (m, from) => `https://www.google.com/maps/dir/?api=1${from ? 
 const pinUrl = (m) => `https://maps.google.com/?q=${m.latitude},${m.longitude}`;
 const placed = (m) => m.latitude !== null && m.longitude !== null;
 const zc = (z) => `z${/^[1-4]$/.test(String(z).replace(/\D/g, '')) ? String(z).replace(/\D/g, '') : 'x'}`;
-const no = (m) => Number(m.mosque_number) || 0;
+const no = (m) => Number(m.mosque_number) || 99999;
 const plate = (m) => `<div class="plate ${zc(m.zone)}">${esc(m.mosque_number)}<small>${esc(m.zone)}</small></div>`;
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dubai' }).format(new Date());
 const dayText = (d, o = { weekday: 'long', day: 'numeric', month: 'long' }) => new Date(`${d}T00:00`).toLocaleDateString('en-GB', o);
@@ -461,26 +461,27 @@ const loadExcel = () => excel ??= new Promise((ok, fail) => {
   document.head.append(s);
 });
 const plain = (v) => v && typeof v === 'object' && !(v instanceof Date) ? 'result' in v || 'formula' in v || 'sharedFormula' in v ? plain(v.result) : v.richText ? v.richText.map((t) => t.text).join('') : v.text !== undefined ? plain(v.text) : null : v;
+// A cell merged down a column (one date for several mosques) counts for every row it covers.
 async function readFile(file) {
   const E = await loadExcel(), wb = new E.Workbook();
   try { await wb.xlsx.load(await file.arrayBuffer()); } catch { throw new Error('This file could not be opened. Save it as an Excel workbook (.xlsx) and try again.'); }
-  return wb.worksheets.filter((w) => w.state === 'visible').map((w) => { const grid = []; w.eachRow((r, i) => { const row = []; r.eachCell((c, j) => { row[j - 1] = c.isMerged && c.master !== c ? null : plain(c.value); }); grid[i - 1] = row; }); return { name: w.name, grid }; });
+  return wb.worksheets.filter((w) => w.state === 'visible').map((w) => { const grid = []; w.eachRow((r, i) => { const row = []; r.eachCell((c, j) => { row[j - 1] = c.isMerged && c.master !== c && c.master.col !== c.col ? null : plain(c.master.value); }); grid[i - 1] = row; }); return { name: `${file.name} ${w.name}`, grid }; });
 }
 async function template() {
   const E = await loadExcel(), wb = new E.Workbook(), ws = wb.addWorksheet('Schedule', { views: [{ state: 'frozen', ySplit: 1 }] });
   ws.columns = [['Mosque No.', 12], ['Mosque', 48], ['Zone', 10], ['Date', 14], ['Cleaning type', 24]].map(([header, width]) => ({ header, width }));
   ws.getRow(1).font = { bold: true }; ws.getColumn(4).numFmt = 'dd/mm/yyyy';
-  for (const z of S.zones) for (const m of S.mosques.filter((x) => x.zone === z).sort((a, b) => no(a) - no(b))) ws.addRow([no(m), m.name, m.zone, null, null]);
+  for (const z of S.zones) for (const m of S.mosques.filter((x) => x.zone === z).sort((a, b) => no(a) - no(b))) ws.addRow([Number(m.mosque_number) || m.mosque_number, m.name, m.zone, null, null]);
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([await wb.xlsx.writeBuffer()])); a.download = 'Fujairah_Schedule_Template.xlsx'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 function uploadPanel() {
   dialog.onclick = null;
   const now = today().slice(0, 7), choices = [now, nextMonth(now), nextMonth(nextMonth(now))], pick = Number(today().slice(8)) > 20 ? choices[1] : now;
   open(`<div class="dhead"><div><h2>Upload schedule</h2></div>${X}</div>
-    <p>Use an Excel file with a <b>Mosque No.</b> column and either a <b>Date</b> column or one column for each day of the month.</p>
+    <p>You can choose one file, or all the zone files together. Each needs a <b>Mosque No.</b> column and either a <b>Date</b> column or one column for each day of the month.</p>
     <div class="acts"><button class="btn" data-tpl>Download template</button></div>
     <form class="grid"><label>Month<select name="month">${choices.map((m) => `<option value="${m}" ${m === pick ? 'selected' : ''}>${monthName(m)}</option>`).join('')}</select></label>
-      <label>Excel file<input type="file" name="file" accept=".xlsx" required></label><div class="wide" id="prev" role="status"></div><p class="err wide" role="alert"></p>
+      <label>Excel files<input type="file" name="file" accept=".xlsx" multiple required></label><div class="wide" id="prev" role="status"></div><p class="err wide" role="alert"></p>
       <div class="wide"><button class="btn go">Check file</button></div></form>`);
   const form = $('form', dialog), prev = $('#prev'), btn = $('button', form); let ready = null;
   const reset = () => { ready = null; prev.innerHTML = ''; btn.textContent = 'Check file'; };
@@ -489,15 +490,17 @@ function uploadPanel() {
   onSubmit(form, async () => {
     const month = form.month.value;
     if (!ready) {
-      const r = readSchedule(await readFile(form.file.files[0]), month, S.mosques);
+      const r = readSchedule((await Promise.all([...form.file.files].map(readFile))).flat(), month, S.mosques);
       if (!r.understood) throw new Error('No schedule was found in this file. It needs a "Mosque No." heading, and a "Date" heading or day numbers in the heading row.');
       const probs = r.problems.length ? `<p><b>${r.problems.length} could not be read</b> and will be left out:</p><ul class="probs">${r.problems.slice(0, 100).map((p) => `<li>${esc(p)}</li>`).join('')}</ul>` : '';
-      prev.innerHTML = `<p><b>${r.rows.length} cleanings</b> found for ${new Set(r.rows.map((x) => x.mosque_id)).size} mosques in ${monthName(month)}.</p>${probs}
-        ${r.rows.length ? `<p class="meta">This replaces the ${monthName(month)} schedule. Cleanings already marked done or not done are kept.</p>` : ''}`;
-      if (r.rows.length) { ready = r.rows; btn.textContent = 'Upload this schedule'; }
+      const has = new Set(r.rows.map((x) => x.mosque_id)), left = S.mosques.filter((m) => r.zones.includes(m.zone) && !has.has(m.id));
+      const more = [...r.notes, ...left.map((m) => `mosque ${m.mosque_number} (${m.name}, ${m.zone}) has no cleaning in this schedule`)];
+      prev.innerHTML = `<p><b>${r.rows.length} cleanings</b> found for ${new Set(r.rows.map((x) => x.mosque_id)).size} mosques in ${r.zones.join(', ')}, ${monthName(month)}.</p>${probs}${more.length ? `<p><b>Please check:</b></p><ul class="probs">${more.slice(0, 100).map((p) => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}
+        ${r.rows.length ? `<p class="meta">This replaces the ${monthName(month)} schedule for ${r.zones.join(', ')}. Cleanings already marked done or not done are kept.</p>` : ''}`;
+      if (r.rows.length) { ready = r; btn.textContent = 'Upload this schedule'; }
       return;
     }
-    const d = must(await sb.rpc('fuj_import_schedule', { p_month: `${month}-01`, p_rows: ready }));
+    const d = must(await sb.rpc('fuj_import_schedule', { p_month: `${month}-01`, p_rows: ready.rows, p_zones: ready.zones }));
     dialog.close(); S.view = 'schedule'; await loadSchedule(month); shell();
     toast(`Schedule saved: ${d.added} added, ${d.removed} removed${d.kept ? `, ${d.kept} already updated and kept` : ''}`);
   });

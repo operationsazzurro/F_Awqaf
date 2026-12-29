@@ -82,8 +82,9 @@ begin
 end $$;
 
 -- ---------- admin: load a month's schedule ----------
--- Entries a supervisor has already updated are always kept.
-create or replace function public.fuj_import_schedule(p_month date, p_rows jsonb)
+-- Only the zones in the upload are replaced. Entries a supervisor has already updated are always kept.
+drop function if exists public.fuj_import_schedule(date, jsonb);
+create or replace function public.fuj_import_schedule(p_month date, p_rows jsonb, p_zones text[])
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare d1 date := date_trunc('month', p_month)::date; d2 date := (date_trunc('month', p_month) + interval '1 month')::date;
   n int; added int; removed int; kept int;
@@ -92,17 +93,20 @@ begin
   if p_month is null or jsonb_typeof(p_rows) is distinct from 'array' then raise exception 'The schedule is empty.'; end if;
   n := jsonb_array_length(p_rows);
   if n = 0 or n > 50000 then raise exception 'The schedule must have 1 to 50,000 entries.'; end if;
+  if coalesce(cardinality(p_zones), 0) = 0 then raise exception 'The schedule has no zone.'; end if;
   if exists (select 1 from jsonb_to_recordset(p_rows) as x(mosque_id bigint, work_date date, task text)
              where x.work_date is null or x.work_date < d1 or x.work_date >= d2) then
     raise exception 'Some dates are outside the chosen month.'; end if;
   perform pg_advisory_xact_lock(hashtext('fuj_import_schedule'));
 
   delete from public.fuj_schedule s where s.work_date >= d1 and s.work_date < d2 and s.status is null
+    and s.mosque_id in (select m.id from public.mosques m where m.zone = any (p_zones))
     and not exists (select 1 from jsonb_to_recordset(p_rows) as x(mosque_id bigint, work_date date, task text)
                     where x.mosque_id = s.mosque_id and x.work_date = s.work_date and x.task = s.task);
   get diagnostics removed = row_count;
 
   select count(*) into kept from public.fuj_schedule s where s.work_date >= d1 and s.work_date < d2 and s.status is not null
+    and s.mosque_id in (select m.id from public.mosques m where m.zone = any (p_zones))
     and not exists (select 1 from jsonb_to_recordset(p_rows) as x(mosque_id bigint, work_date date, task text)
                     where x.mosque_id = s.mosque_id and x.work_date = s.work_date and x.task = s.task);
 
@@ -141,9 +145,9 @@ begin
 end $$;
 
 revoke all on function public.fuj_role(), public.fuj_zones(), public.fuj_set_status(bigint,text,text),
-  public.fuj_import_schedule(date,jsonb), public.fuj_save_account(text,text,text,text[]), public.fuj_remove_account(uuid) from public, anon;
+  public.fuj_import_schedule(date,jsonb,text[]), public.fuj_save_account(text,text,text,text[]), public.fuj_remove_account(uuid) from public, anon;
 grant execute on function public.fuj_role(), public.fuj_zones(), public.fuj_set_status(bigint,text,text),
-  public.fuj_import_schedule(date,jsonb), public.fuj_save_account(text,text,text,text[]), public.fuj_remove_account(uuid) to authenticated;
+  public.fuj_import_schedule(date,jsonb,text[]), public.fuj_save_account(text,text,text,text[]), public.fuj_remove_account(uuid) to authenticated;
 
 -- ---------- the admin of the earlier inspection app becomes the first admin ----------
 insert into public.fuj_profiles (id, email, full_name, role)
