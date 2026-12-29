@@ -173,3 +173,4 @@ input[type=file]{padding:9px 12px}
   .jobs.plain li{grid-template-columns:1fr}
   .sum th,.sum td{padding:8px 6px;font-size:.875rem}
 }
+.pw{display:grid;grid-template-columns:1fr auto;gap:8px 10px;align-items:end;margin-top:12px}.pw .err{grid-column:1/-1}

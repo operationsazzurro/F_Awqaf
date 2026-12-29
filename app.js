@@ -105,8 +105,7 @@ function gate() {
     <button class="btn guest" type="button">Continue as guest</button></div></main>`;
   $('.guest').onclick = () => { store.set('guest', '1'); start(); };
   onSubmit($('form'), async (f) => {
-    const u = f.username.trim().toLowerCase();
-    const { error } = await sb.auth.signInWithPassword({ email: u.includes('@') ? u : u + LOGIN_DOMAIN, password: f.password });
+    const { error } = await sb.auth.signInWithPassword({ email: loginEmail(f.username), password: f.password });
     if (error) throw new Error(error.code === 'invalid_credentials' ? 'Wrong username or password.' : error.message);
     await loadUser(); store.set('guest'); S.zone = ''; await start();
   });
@@ -428,32 +427,53 @@ function confirmBox(head, text, action, yes, back) {
 const accountFields = (u) => `<label>Full name<input name="full_name" value="${esc(u?.full_name)}" autocomplete="off" required></label>
   <label>Role<select name="role">${Object.entries(ROLES).map(([k, t]) => `<option value="${k}" ${k === (u?.role || 'supervisor') ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
   <fieldset class="wide"><legend>Zones</legend>${S.zones.map((z) => `<label><input type="checkbox" name="zone" value="${esc(z)}" ${u?.zones.includes(z) ? 'checked' : ''}>${esc(z)}</label>`).join('')}</fieldset><p class="err wide" role="alert"></p>`;
-function wireAccount(form, email) {
+const zonesOf = (form) => form.role.value === 'supervisor' ? new FormData(form).getAll('zone') : [];
+const loginEmail = (u) => { const e = u.trim().toLowerCase(); return e.includes('@') ? e : e + LOGIN_DOMAIN; };
+const loginName = (e) => e.replace(LOGIN_DOMAIN, '');
+function wireAccount(form, save) {
   const sync = () => { $('fieldset', form).hidden = form.role.value !== 'supervisor'; };
   form.role.onchange = sync; sync();
   onSubmit(form, async (d) => {
-    const u = email || d.email.trim().toLowerCase();
-    must(await sb.rpc('fuj_save_account', { p_email: u.includes('@') ? u : u + LOGIN_DOMAIN, p_name: d.full_name, p_role: d.role, p_zones: new FormData(form).getAll('zone') }));
-    await adminPanel(); toast('Account saved');
+    if (d.role === 'supervisor' && !zonesOf(form).length) throw new Error('Choose at least one zone for a supervisor.');
+    await save(d, zonesOf(form));
   });
 }
-const loginName = (e) => e.replace(LOGIN_DOMAIN, '');
+// Creating sign-ins and changing passwords needs the secret key, so it runs in Supabase (functions/fuj-accounts).
+async function accounts(body) {
+  const { error } = await sb.functions.invoke('fuj-accounts', { body });
+  if (!error) return;
+  const r = error.context, d = r?.json ? await r.json().catch(() => ({})) : null;
+  if (d?.error) throw new Error(d.error);
+  throw new Error(!d || r.status === 404 ? 'The accounts function was not found. Check that fuj-accounts is deployed in Supabase, and check your internet.' : 'Something went wrong. Please try again.');
+}
 async function adminPanel() {
   dialog.onclick = null;
   let users;
   try { users = must(await sb.from('fuj_profiles').select('*').order('role').order('email')); } catch (e) { return toast(e.message); }
   open(`<div class="dhead"><div><h2>Admin</h2></div>${X}</div>
     <div class="acts"><button class="btn go" data-up>Upload schedule</button></div>
-    <div class="section"><h3>Accounts</h3>${users.map((u, i) => `<details class="logrow"><summary><b>${esc(u.full_name || loginName(u.email))}</b>, ${ROLES[u.role]}${u.role === 'supervisor' ? ` for ${esc(u.zones.join(', '))}` : ''}${u.id === S.user.id ? ' (you)' : ''}</summary>
-      <p class="meta">Signs in as ${esc(loginName(u.email))}</p><form class="grid" data-u="${i}">${accountFields(u)}<div class="acts wide"><button class="btn go">Save</button>${u.id === S.user.id ? '' : '<button class="btn bad" type="button" data-rm>Remove access</button>'}</div></form></details>`).join('')}</div>
-    <div class="section"><h3>Add account</h3><p class="meta">First create the sign-in in Supabase, under Authentication, Users, Add user. For someone without an email, use a name such as zone1${LOGIN_DOMAIN}; they then sign in as zone1.</p>
-      <form class="grid" id="newuser"><label class="wide">Email or username used in Supabase<input name="email" autocapitalize="none" autocomplete="off" required></label>${accountFields()}<div class="wide"><button class="btn go">Add account</button></div></form></div>`);
+    <div class="section"><h3>Accounts</h3>${users.map((u, i) => { const me = u.id === S.user.id; return `<details class="logrow"><summary><b>${esc(u.full_name || loginName(u.email))}</b>, ${ROLES[u.role]}${u.role === 'supervisor' ? ` for ${esc(u.zones.join(', '))}` : ''}${me ? ' (you)' : ''}</summary>
+      <p class="meta">Signs in as ${esc(loginName(u.email))}</p><form class="grid" data-u="${i}">${accountFields(u)}<div class="acts wide"><button class="btn go">Save</button>${me ? '' : '<button class="btn bad" type="button" data-rm>Delete account</button>'}</div></form>
+      <form class="pw" data-pw="${i}"><label>New password<input name="password" type="text" autocomplete="off" required minlength="8" maxlength="72" placeholder="8 characters or more"></label><button class="btn">Set password</button><p class="err" role="alert"></p></form></details>`; }).join('')}</div>
+    <div class="section"><h3>Create account</h3><form class="grid" id="newuser"><label>Username or email<input name="username" autocapitalize="none" spellcheck="false" autocomplete="off" required minlength="3" maxlength="80"></label>
+      <label>Password<input name="password" type="text" autocomplete="off" required minlength="8" maxlength="72"></label>${accountFields()}<div class="wide"><button class="btn go">Create account</button></div></form></div>`);
   $('[data-up]', dialog).onclick = uploadPanel;
   dialog.querySelectorAll('[data-u]').forEach((f) => {
-    const u = users[f.dataset.u]; wireAccount(f, u.email);
-    if ($('[data-rm]', f)) $('[data-rm]', f).onclick = () => confirmBox(`Remove access for ${u.full_name || loginName(u.email)}?`, 'They can no longer see or update the schedule. Updates they already made are kept.', 'Remove access', async () => { must(await sb.rpc('fuj_remove_account', { p_id: u.id })); await adminPanel(); toast('Access removed'); }, adminPanel);
+    const u = users[f.dataset.u];
+    wireAccount(f, async (d, zones) => {
+      must(await sb.rpc('fuj_save_account', { p_email: u.email, p_name: d.full_name, p_role: d.role, p_zones: zones }));
+      await adminPanel(); toast('Account saved');
+    });
+    if ($('[data-rm]', f)) $('[data-rm]', f).onclick = () => confirmBox(`Delete the account ${loginName(u.email)}?`, 'They can no longer sign in. Cleaning they already updated is kept.', 'Delete account', async () => { await accounts({ action: 'delete', id: u.id }); await adminPanel(); toast('Account deleted'); }, adminPanel);
   });
-  wireAccount($('#newuser'));
+  dialog.querySelectorAll('[data-pw]').forEach((f) => onSubmit(f, async (d) => {
+    const u = users[f.dataset.pw];
+    await accounts({ action: 'password', id: u.id, password: d.password }); f.reset(); toast(`Password changed for ${loginName(u.email)}`);
+  }));
+  wireAccount($('#newuser'), async (d, zones) => {
+    await accounts({ action: 'create', email: loginEmail(d.username), password: d.password, name: d.full_name, role: d.role, zones });
+    await adminPanel(); toast(`Account ${d.username.trim().toLowerCase()} created`);
+  });
 }
 let excel;
 const loadExcel = () => excel ??= new Promise((ok, fail) => {

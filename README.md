@@ -16,10 +16,9 @@ These rules are enforced by the database (`supabase/1-setup.sql`), not only by t
 2. **Render**: the existing static site serves this repository's `main` branch. Build command: empty. Publish directory: `.`
 
 ## Accounts
-1. Supabase > Authentication > Users > Add user > Create new user. Enter an email and password and tick **Auto Confirm User**. For someone without an email, use a name such as `zone1@fujairah.invalid`; they then sign in as `zone1`.
-2. In the app: Admin > Add account. Enter the same email, choose the role and, for a supervisor, the zones.
+In the app: Admin > Create account. Use an email or a simple username such as `zone1`. Admins can also change roles, zones and passwords there, and delete accounts.
 
-Passwords are changed in Supabase. "Remove access" in the app removes the role, not the Supabase sign-in.
+This needs the Edge Function in `supabase/functions/fuj-accounts/index.ts`. In Supabase: Edge Functions > Deploy a new function > Via Editor, name it `fuj-accounts`, paste the file and deploy. Supabase provides the keys to the function; none are stored here. Deploy it again after changing the file.
 
 ## Schedule
 Admin > Upload schedule takes an `.xlsx` file with a **Mosque No.** heading and one of:
